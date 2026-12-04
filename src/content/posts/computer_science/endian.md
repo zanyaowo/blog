@@ -13,8 +13,8 @@ draft: false
 Endianness 是指位元組排列的順序由 ISA（Instruction Set Architecture，指令集架構）決定，其中探討的問題在於記憶體是一個線性一維陣列，每個單元存放一個 byte，每個 byte 有自己唯一的存放位置。當一個 word 存入時該如何決定放入資料的順序 [2]。
 Endianness 有兩種形式，Big Endian 和 Little Endian。
 
-- Big Endian：將資料的 MSB 存放在低位址，LSB 存放在高位址的方法，這種存放方式能很輕易的就看出原本存放了什麼資料。
-- Little Endian：反過來，將 MSB 存放在高位址，LSB 存放在低位址的方法
+- Big Endian：將資料的最高有效位元組（MSByte）存放在低位址，最低有效位元組（LSByte）存放在高位址的方法，這種存放方式能很輕易的就看出原本存放了什麼資料。
+- Little Endian：反過來，將 MSByte 存放在高位址，LSByte 存放在低位址的方法
 - Middle Endian：混合使用如 PDP-11
 
 以 `0x12345678` 為例：
@@ -39,30 +39,47 @@ PDP-11 的 Middle Endian 將 32-bit 值拆成兩個 16-bit word，word 之間以
 #include <stdint.h>
 #include <arpa/inet.h>
 
-int main()
+int main(void)
 {
     uint32_t num = 0x12345678;
     uint32_t netval = htonl(num);
 
     uint8_t *ptr = (uint8_t *)&num;
 
-    printf("num = %d 的 4 個位元組 (從低位址到高位址):\n", num);
-    for(int i = 0; i < 4; i++) {
-        printf("%d: 0x%02X (%d)\n", i, ptr[i], ptr[i]);
+    printf("num = 0x%08X 的 4 個位元組（從低位址到高位址）:\n", num);
+    for (int i = 0; i < 4; i++) {
+        printf("%d: 0x%02X\n", i, ptr[i]);
     }
 
-    printf("Big endian(net): \n");
-
+    printf("htonl 之後（Network Byte Order）:\n");
     ptr = (uint8_t *)&netval;
-    for(int i = 0; i < 4; i++) {
-        printf("%d: 0x%02X (%d)\n", i, ptr[i], ptr[i]);
+    for (int i = 0; i < 4; i++) {
+        printf("%d: 0x%02X\n", i, ptr[i]);
     }
 
     return 0;
 }
 ```
 
-實驗後確認目前是採用 little-endian。
+在 x86_64 Linux 上編譯執行（`gcc -Wall -Wextra -o endian endian.c && ./endian`）：
+
+```bash
+$ uname -m
+x86_64
+$ ./endian
+num = 0x12345678 的 4 個位元組（從低位址到高位址）:
+0: 0x78
+1: 0x56
+2: 0x34
+3: 0x12
+htonl 之後（Network Byte Order）:
+0: 0x12
+1: 0x34
+2: 0x56
+3: 0x78
+```
+
+低位址放的是 `0x78`（最低有效位元組），所以這台機器是 little-endian；`htonl` 轉換後，低位址變成 `0x12`，也就是 Big Endian 的排列。
 
 ### Big Endian vs. Little Endian
 
@@ -73,7 +90,6 @@ int main()
 | 人類閱讀直覺         | 符合（高位在前）         | 不符合           |
 | 低位元組直接存取     | 需偏移                   | 直接讀取低地址   |
 | 無符號整數字典序排序 | 與數值排序一致           | 不一致           |
-| 嵌入式系統彈性       | 較低                     | 較高（x86 主導） |
 
 Little-Endian：在加法或乘法運算實作電路較簡單，處理器可以直接讀取低位元組進行進位處理，並且在轉換資料長度時，記憶體起始位置不變 [2]。
 
@@ -81,7 +97,7 @@ Big-Endian：進行大小比對或者是字串排序時，邏輯直觀且有效�
 
 不過發展至今日效能差距基本可以忽略，更多定義的是統一定義標準避免不同系統解讀資料錯誤，比如網路傳輸。
 
-值得一提的是，**ARM** 架構支援 **Bi-Endian**。在 ARMv7 以前可透過 `SETEND` 指令切換 endianness；ARMv8（AArch64）則移除了 `SETEND`，改由系統暫存器（如 `SCTLR_EL1.EE`）在 EL 切換時控制。RISC-V 規格同樣預留了 bi-endian 的可能性，但目前幾乎所有實作皆採用 Little Endian。
+值得一提的是，**ARM** 架構支援 **Bi-Endian**。ARMv6 引入 `SETEND` 指令，讓程式在執行中切換資料存取的 endianness；ARMv8 的 AArch32 仍保留但已標為 deprecated，AArch64 則沒有這個指令，改由系統暫存器設定（`SCTLR_EL1.EE` 管 EL1、`SCTLR_EL1.E0E` 管 EL0）。RISC-V 的特權規格以 `mstatus` 的 `MBE`／`SBE`／`UBE` 位元允許資料存取改用 Big Endian（指令一律 Little Endian），但目前幾乎所有實作皆採用 Little Endian。
 
 ### 各語言的 Byte Swap API
 
@@ -132,7 +148,7 @@ Endianness 不只存在於執行時期，各種檔案格式也明確規定了 by
 | WAV   | Little Endian | PCM 音訊                               |
 | ELF   | 由 header 決定 | `e_ident[5]`（offset 5）：`0x01` = LE，`0x02` = BE [8] |
 | JPEG  | Big Endian    | EXIF 區塊例外，由 header 標記          |
-| Java Class File | Big Endian | JVM 統一使用 Big Endian           |
+| Java Class File | Big Endian | class file 裡的多位元組數值一律 Big Endian |
 
 ELF 的做法是個好範例：在 header 裡明確標記自己的 endianness，讓 loader 能正確解讀後續的資料，而不是假設系統的預設值 [8]。
 
@@ -150,7 +166,7 @@ ELF 的做法是個好範例：在 header 裡明確標記自己的 endianness，
 讀取 (LE):  [0x20] [0x12] [0x12] [0x00]   → 0x00121220 (錯誤)
 ```
 
-同樣的 byte sequence，Big Endian 解讀為 `0x20121200`（536,875,520），Little Endian 卻解讀為 `0x00121220`（1,184,288）——完全不同的數值。如果應用程式再從這個整數拆出年月，就會得到錯誤的日期。
+同樣的 byte sequence，Big Endian 解讀為 `0x20121200`（538,055,168），Little Endian 卻解讀為 `0x00121220`（1,184,288）——完全不同的數值。如果應用程式再從這個整數拆出年月，就會得到錯誤的日期。
 
 2. 構建 buffer overflow payload
 
@@ -174,20 +190,26 @@ payload = b'\x78\x56\x34\x12'  # 正確（Little Endian）
 ```c
 #include <arpa/inet.h>
 #include <stdint.h>
+#include <string.h>
 
-void parse_tcp_header(uint8_t *packet) {
-    uint16_t *port_ptr = (uint16_t *)(packet + 2); // TCP destination port offset
+void parse_tcp_header(const uint8_t *packet) {
+    uint16_t raw;
+    // TCP destination port 在 offset 2。用 memcpy 複製，避免把 packet + 2 直接轉成
+    // uint16_t * 時的未對齊存取與 strict aliasing 問題
+    memcpy(&raw, packet + 2, sizeof raw);
 
-    // 錯誤：直接讀取，x86 上 0x0050 會被解讀為 0x5000 (20480)
-    uint16_t port_wrong = *port_ptr;
+    // 錯誤：直接使用，x86 上 0x0050 會被解讀為 0x5000 (20480)
+    uint16_t port_wrong = raw;
 
     // 正確：使用 ntohs() 將 Network Byte Order 轉換為 Host Byte Order
-    uint16_t port_correct = ntohs(*port_ptr);
+    uint16_t port_correct = ntohs(raw);
 }
 ```
 
+在 x86_64 上把 destination port 設成 `00 50` 實測，`port_wrong` 是 20480，`port_correct` 是 80。
+
 :::note[網路傳輸 vs. 檔案格式的 Endianness]
-網路協議的 Big Endian（Network Byte Order）只作用於 **TCP/IP header 欄位**（Port Number、IP Address、Sequence Number 等），而 payload 是原封不動的 byte stream。因此，即使透過網路傳輸 Little Endian 格式的檔案（如 WAV、BMP），檔案內容不會被改變 byte order——接收端拿到的資料和傳送前完全一致。只有當你自訂應用層協議，在 payload 中塞入多位元組數值時，才需要自行約定並轉換 byte order。
+Network Byte Order 是協議對**自己定義的欄位**的約定：TCP/IP header 的 Port Number、IP Address、Sequence Number，以及 DNS [10]、TLS [11] 等應用層協議裡的長度與數值欄位都用 Big Endian。協議不會去轉換它承載的內容，payload 是原封不動的 byte stream。因此，即使透過網路傳輸 Little Endian 格式的檔案（如 WAV、BMP），檔案內容不會被改變 byte order——接收端拿到的資料和傳送前完全一致。只有當你自訂應用層協議，在 payload 中塞入多位元組數值時，才需要自行約定並轉換 byte order。
 :::
 
 ## Bit-Level Endianness
@@ -210,9 +232,9 @@ Bit-level endianness 描述的是一個 byte 內部，哪個 bit 是 MSB（Most 
 
 **實例：Ethernet MAC Address**
 
-Ethernet frame 中，MAC address 的每個 byte 是 LSB first 傳輸的 [4]。這代表 `0xAC`（`10101100`）在線路上會以 `00110101` 的順序傳出。這也是為什麼在解析 802.11 Wireless frame 時，multicast bit 的判斷要特別注意 bit order。
+Ethernet frame 中，MAC address 的每個 byte 是 LSB first 傳輸的 [4]。這代表 `0xAC`（`10101100`）在線路上會以 `00110101` 的順序傳出。MAC address 第一個 byte 的最低位元是 I/G bit（1 = multicast／broadcast），因為 LSB first，它正好是線路上最先送出的 bit。不過軟體拿到的是網卡已經組好的 byte，判斷 multicast 只要看 `mac[0] & 0x01`，不需要自己反轉 bit；bit 傳輸順序是實體層的事。
 
-**實例：TCP Checksum 與位元欄位**
+**實例：TCP Flags 與 C bitfield**
 
 TCP/IP Header 中有許多 bit field（如 Flags: SYN, ACK, FIN）[7]，這些欄位在記憶體中的排列順序由 C struct 的 bitfield 實作決定，而 C 標準並未規定 bitfield 的 bit order，這使得跨平台解析 packet 時必須格外小心，通常建議用 bitmask 和 shift 手動操作而非依賴 bitfield struct。
 
@@ -244,3 +266,5 @@ int ack = (flags >> 4) & 1;
 7. [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293) Transmission Control Protocol (TCP) — TCP Header Format & Flags（取代原 [RFC 793](https://www.rfc-editor.org/rfc/rfc793), 1981）
 8. [ELF-64 Object File Format](https://refspecs.linuxfoundation.org/elf/gabi4+/ch4.eheader.html) — ELF Identification (`EI_DATA` field)
 9. [PNG Specification 1.2 — Section 2.1: Integers and byte order (Big Endian)](https://libpng.org/pub/png/spec/1.2/png-1.2.pdf)
+10. [RFC 1035](https://www.rfc-editor.org/rfc/rfc1035) Domain Names — Implementation and Specification — §2.3.2 Data Transmission Order
+11. [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446) The Transport Layer Security (TLS) Protocol Version 1.3 — §3.1 Basic Block Size
